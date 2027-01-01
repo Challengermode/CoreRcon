@@ -44,6 +44,8 @@ namespace CoreRCON.PacketFormats
         {
             HasPassword = hasPassword;
             RawBody = rawBody;
+            // Fallback, TODO: change interface to nullable
+            Timestamp = new DateTime(1970, 1, 1, 0, 0, 0, DateTimeKind.Utc);
 
             // Get timestamp
             // https://developer.valvesoftware.com/wiki/HL_Log_Standard
@@ -51,11 +53,13 @@ namespace CoreRCON.PacketFormats
             if (match.Success)
             {
                 var value = match.Groups[1].Value;
-                Timestamp = DateTime.ParseExact(value, "MM/dd/yyyy - HH:mm:ss", CultureInfo.InvariantCulture);
-            }
-            else
-            {
-                Timestamp = new DateTime(1970, 1, 1, 0, 0, 0, DateTimeKind.Utc);
+                DateTime.TryParseExact(
+                    value,
+                    "MM/dd/yyyy - HH:mm:ss",
+                    CultureInfo.InvariantCulture,
+                    System.Globalization.DateTimeStyles.None,
+                    out Timestamp
+                );
             }
 
             // Get body without the date/time
@@ -82,7 +86,7 @@ namespace CoreRCON.PacketFormats
             }
 
             // 83 = magic byte
-            bool hasPassword = buffer[5] == 83;
+            bool hasPassword = buffer[4] == 83;
 
             try
             {
