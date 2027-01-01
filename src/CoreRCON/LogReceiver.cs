@@ -35,6 +35,7 @@ namespace CoreRCON
 
         /// <summary>
         /// Opens a socket to receive LogAddress logs, and registers it with the server.  The IP can also be a local IP if the server is on the same network.
+        /// When availible prefer to use the more safe logaddress_add_http and a http reciver instead.
         /// </summary>
         /// <param name="port">Local port to bind to.</param>
         /// <param name="sources">Array of endpoints to accept logaddress packets from.  The server you plan on receiving packets from must be in this list.</param>
