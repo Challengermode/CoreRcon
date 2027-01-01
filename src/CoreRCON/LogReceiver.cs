@@ -1,5 +1,6 @@
 ﻿using System;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.Linq;
 using System.Net;
 using System.Net.Sockets;
@@ -24,11 +25,13 @@ namespace CoreRCON
             }
         }
 
-        private List<Action<LogAddressPacket>> _logListeners { get; } = new List<Action<LogAddressPacket>>();
+        private List<Action<LogAddressPacket>> _logListeners { get; } =
+            new List<Action<LogAddressPacket>>();
         private List<ParserContainer> _parseListeners { get; } = new List<ParserContainer>();
         private List<Action<string>> _rawListeners { get; } = new List<Action<string>>();
         private UdpClient _udp { get; set; }
         private IPEndPoint[] _sources { get; set; }
+        private volatile bool _disposed = false;
 
         /// <summary>
         /// Opens a socket to receive LogAddress logs, and registers it with the server.  The IP can also be a local IP if the server is on the same network.
@@ -44,6 +47,7 @@ namespace CoreRCON
 
         public void Dispose()
         {
+            _disposed = true;
             _udp.Dispose();
         }
 
@@ -59,12 +63,14 @@ namespace CoreRCON
             var instance = ParserHelpers.CreateParser<T>();
 
             // Create the parser container
-            _parseListeners.Add(new ParserContainer
-            {
-                IsMatch = line => instance.IsMatch(line),
-                Parse = line => instance.Parse(line),
-                Callback = parsed => result((T)parsed)
-            });
+            _parseListeners.Add(
+                new ParserContainer
+                {
+                    IsMatch = line => instance.IsMatch(line),
+                    Parse = line => instance.Parse(line),
+                    Callback = parsed => result((T)parsed),
+                }
+            );
         }
 
         /// <summary>
@@ -81,11 +87,10 @@ namespace CoreRCON
 
         private void LogAddressPacketReceived(LogAddressPacket packet)
         {
-
             // Call LogAddress listeners
             foreach (var listener in _logListeners)
             {
-                listener?.Invoke(packet);
+                Guard(() => listener?.Invoke(packet));
             }
 
             string body = packet.Body;
@@ -97,31 +102,60 @@ namespace CoreRCON
             // Call parsers
             foreach (var parser in _parseListeners)
             {
-                parser.TryCallback(body);
+                Guard(() => parser.TryCallback(body));
             }
 
             // Call raw listeners
             foreach (var listener in _rawListeners)
             {
-                listener?.Invoke(body);
+                Guard(() => listener?.Invoke(body));
+            }
+        }
+
+        private static void Guard(Action action)
+        {
+            try
+            {
+                action();
+            }
+            catch (Exception ex)
+            {
+                Trace.TraceError($"LogReceiver: {ex}");
             }
         }
 
         private async Task StartListener()
         {
-            while (true)
+            while (!_disposed)
             {
-                var result = await _udp.ReceiveAsync();
-
-                // If the packet did not come from an accepted source, throw it out
-                if (!_sources.Contains(result.RemoteEndPoint))
+                UdpReceiveResult result;
+                try
+                {
+                    result = await _udp.ReceiveAsync().ConfigureAwait(false);
+                }
+                catch (Exception) when (_disposed)
                 {
                     return;
                 }
+                catch (SocketException ex)
+                {
+                    Trace.TraceWarning($"LogReceiver: receive failed: {ex.Message}");
+                    await Task.Delay(100).ConfigureAwait(false); // Don't spin if the error persists
+                    continue;
+                }
+
+                // Not from an accepted source: ignore it and keep listening
+                if (!_sources.Contains(result.RemoteEndPoint))
+                {
+                    continue;
+                }
 
                 // Parse out the LogAddress packet
-                LogAddressPacket packet = LogAddressPacket.FromBytes(result.Buffer);
-                LogAddressPacketReceived(packet);
+                Guard(() =>
+                {
+                    LogAddressPacket packet = LogAddressPacket.FromBytes(result.Buffer);
+                    LogAddressPacketReceived(packet);
+                });
             }
         }
     }
