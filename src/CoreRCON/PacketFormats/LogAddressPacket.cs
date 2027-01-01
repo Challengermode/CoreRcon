@@ -82,7 +82,7 @@ namespace CoreRCON.PacketFormats
             }
 
             // 83 = magic byte
-            bool hasPassword = buffer[5] == 83;
+            bool hasPassword = buffer[4] == 83;
 
             try
             {
